@@ -62,9 +62,14 @@
 - **الوصف:** استخدام `SharedPreferences` (`media_prefs`) و`DataStore` (`sonva_prefs`) معاً مع تزامن متقاطع لـ `favorites_ids`، إضافة إلى تخزين خط أساس الإشعارات في ملف `SharedPreferences` ثالث (`sonva_audio_baseline_v1`).
 - **المرحلة المرتبطة:** M01 / M12
 
-### `TD-008` [`P2` — Open] تعارض مسارات التوجيه والمشغّل الكامل
-- **المواقع:** `MainActivity.kt`, `AndroidManifest.xml`, `ui/SonvaApp.kt`, `ui/navigation/SonvaRoutes.kt`
-- **الوصف:** `MainActivity` تفرض `PORTRAIT` مبدئياً ثم تعدله `SonvaApp` ديناميكياً عبر `LaunchedEffect`، كما يوجد `MusicPlayerRoute` في الـ `NavHost` بالتوازي مع تراكب `SonvaMorphPlayerOverlay`.
+### `TD-008` [`P2` — Resolved / Closed (`RM-09`)] تعارض مسارات التوجيه والمشغّل الكامل ومقاطعات الانتقال
+- **المواقع:** `MainActivity.kt`, `ui/navigation/PlayerTransitionCoordinator.kt`, `ui/components/MiniPlayerMorph.kt`, `ui/screens/VideoPlayerScreen.kt`, `ui/SonvaApp.kt`, `ui/viewmodel/SonvaPlayerViewModel.kt`, `playback/VideoPlaybackEngine.kt`, `playback/MediaEngineHolder.kt`, `PlayerTransitionAndInterruptionTest.kt`
+- **الوصف والحل المطبّق:**
+  1. توحيد مرجعية الاتجاه عبر `resolveAppRequestedOrientation(...)` مع إبقاء `SCREEN_ORIENTATION_PORTRAIT` في `MainActivity` عند التشغيل البارد (`savedInstanceState == null`) وإلغاء كتابة `onDispose` المتنافسة في `VideoPlayerScreen` عند استضافته داخل `SonvaApp` (`manageOrientationLocally = false`).
+  2. إزالة وميض فتح الفيديو عبر `EnterTransition.None` لمسار `VideoPlayerRoute`، وتفادي التشغيل المكرر في `VideoPlaybackEngine.openAndPlay` لنفس الفيديو النشط، وحجب العناصر القديمة غير المطابقة للمعرّف عبر `resolveVideoForPlayerRoute`، ومنع الدفع المكرر في `NavController` عبر `evaluateVideoRouteNavigation` و`navigateSingleTopRoute`.
+  3. الحفاظ على `MusicPlayerRoute` و`SonvaMorphPlayerOverlay` معاً مع منع تداخلهما (`supportsMiniPlayerMorph` يستبعد `MusicPlayerRoute`، و`MiniPlayerMorphState.snapCollapsed()` يصفر التقدم وحالة النشاط فورياً في الإطار نفسه دون وميض إخفاء، وينهار التراكب تلقائياً عند `currentTrack == null`).
+  4. إصلاح مقاطعات الصوت/الفيديو: إلغاء `pendingPlaybackPrepareJob` وإيقاف الحالة المخزنة مؤقتاً (`playWhenReady`) في `VideoPlaybackEngine.pauseIfPlaying()`، وقصر إيقاف الفيديو داخل `MediaEngineHolder.loadQueue` على `autoPlay == true`، وحفظ `PauseOrigin.USER` في `MediaEngineHolder.togglePlayPause()`.
+- **التحقق:** نجح `compile_applet`، ونجحت الحزم الست المركّزة (`29/29` اختباراً — منها `PlayerTransitionAndInterruptionTest` `10/10`)؛ وتبقى اختبارات الجهاز الفعلي/العتاد `UNVERIFIED`.
 - **المرحلة المرتبطة:** M01 / M02 / M03
 
 ### `TD-009` [`P2` — Open] تضخم بعض الملفات المحورية وغياب فصل طبقة Domain الصريح

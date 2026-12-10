@@ -434,8 +434,18 @@ class SonvaPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }
   }
 
-  fun openVideo(video: VideoItem, queue: List<VideoItem> = emptyList()) =
-    VideoPlaybackEngine.openAndPlay(ctx, video, queue)
+  fun openVideo(
+    video: VideoItem,
+    queue: List<VideoItem> = emptyList(),
+    isHiddenVault: Boolean = false,
+    forceRestart: Boolean = false,
+  ) = VideoPlaybackEngine.openAndPlay(
+    context = ctx,
+    video = video,
+    queue = queue,
+    isHiddenVault = isHiddenVault,
+    forceRestart = forceRestart,
+  )
   fun toggleVideoPlayPause() = VideoPlaybackEngine.togglePlayPause()
   fun nextVideo() = VideoPlaybackEngine.playNextVideo()
   fun previousVideo() = VideoPlaybackEngine.playPreviousVideo()

@@ -512,9 +512,55 @@ object VideoPlaybackEngine {
     video: VideoItem,
     queue: List<VideoItem>,
     isHiddenVault: Boolean = false,
+    forceRestart: Boolean = false,
   ) {
     val ctx = context.applicationContext
     appContext = ctx
+
+    val resolvedQueue = when {
+      queue.isNotEmpty() -> queue
+      videoQueue.any { it.id == video.id } -> videoQueue
+      else -> listOf(video)
+    }
+    if (isHiddenVault) {
+      synchronized(stateLock) {
+        hiddenSessionVideoIds.add(video.id)
+        resolvedQueue.forEach { hiddenSessionVideoIds.add(it.id) }
+      }
+    }
+    val resolvedHiddenVault = isHiddenVault || synchronized(stateLock) {
+      video.id in knownHiddenVideoIds || video.id in hiddenSessionVideoIds
+    }
+    val resolvedIndex = resolvedQueue.indexOfFirst { it.id == video.id }.let { idx ->
+      if (idx >= 0) idx else 0
+    }
+    val targetVideo = resolvedQueue.getOrElse(resolvedIndex) { video }
+
+    val activePlayer = player
+    if (!forceRestart &&
+      activePlayer != null &&
+      currentVideoItem?.id == targetVideo.id &&
+      currentSessionHiddenVault == resolvedHiddenVault &&
+      lastErrorMessage == null &&
+      activePlayer.playbackState != Player.STATE_ENDED
+    ) {
+      videoQueue = resolvedQueue
+      currentIndex = resolvedIndex
+      MediaEngineHolder.pause(isForcedExternal = true)
+      if (pendingPlaybackPrepareJob?.isActive != true) {
+        if (activePlayer.playbackState == Player.STATE_IDLE) {
+          activePlayer.prepare()
+        }
+        if (!activePlayer.isPlaying && !activePlayer.playWhenReady) {
+          activePlayer.play()
+        }
+      }
+      if (backgroundPlayEnabled && !resolvedHiddenVault) {
+        ensureServiceStarted(ctx)
+      }
+      emitState()
+      return
+    }
 
     val outgoingVideo = currentVideoItem
     val outgoingPlayer = player
@@ -528,32 +574,15 @@ object VideoPlaybackEngine {
       flushVideoWatchEvent(v = outgoingVideo, p = outgoingPlayer, completed = false)
     }
 
-    val resolvedQueue = when {
-      queue.isNotEmpty() -> queue
-      videoQueue.any { it.id == video.id } -> videoQueue
-      else -> listOf(video)
-    }
-    if (isHiddenVault) {
-      synchronized(stateLock) {
-        hiddenSessionVideoIds.add(video.id)
-        resolvedQueue.forEach { hiddenSessionVideoIds.add(it.id) }
-      }
-    }
-    currentSessionHiddenVault = isHiddenVault || synchronized(stateLock) {
-      video.id in knownHiddenVideoIds || video.id in hiddenSessionVideoIds
-    }
-
+    currentSessionHiddenVault = resolvedHiddenVault
     videoQueue = resolvedQueue
-    currentIndex = resolvedQueue.indexOfFirst { it.id == video.id }.let { idx ->
-      if (idx >= 0) idx else 0
-    }
-    val targetVideo = resolvedQueue.getOrElse(currentIndex) { video }
+    currentIndex = resolvedIndex
     prepareVideoInternal(
       ctx = ctx,
       video = targetVideo,
       preservePosition = false,
       explicitSeekMs = null,
-      isHiddenVault = currentSessionHiddenVault,
+      isHiddenVault = resolvedHiddenVault,
     )
   }
 
@@ -617,7 +646,7 @@ object VideoPlaybackEngine {
       p.repeatMode = if (repeatOne) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
       p.prepare()
       p.playWhenReady = true
-      if (backgroundPlayEnabled) {
+      if (backgroundPlayEnabled && !isHiddenVault) {
         ensureServiceStarted(ctx)
       }
       emitState()
@@ -649,7 +678,7 @@ object VideoPlaybackEngine {
         p.seekTo(restoredPosMs)
       }
       p.playWhenReady = true
-      if (backgroundPlayEnabled) {
+      if (backgroundPlayEnabled && !isHiddenVault) {
         ensureServiceStarted(ctx)
       }
       emitState()
@@ -712,8 +741,17 @@ object VideoPlaybackEngine {
   }
 
   fun pauseIfPlaying() {
-    val p = player ?: return
-    if (p.isPlaying) {
+    val hadPendingPrepare = pendingPlaybackPrepareJob?.isActive == true
+    pendingPlaybackPrepareJob?.cancel()
+    pendingPlaybackPrepareJob = null
+    if (hadPendingPrepare) {
+      preparationGeneration++
+    }
+    val p = player ?: run {
+      if (hadPendingPrepare) emitState()
+      return
+    }
+    if (p.isPlaying || p.playWhenReady) {
       p.pause()
       val v = currentVideoItem
       if (v != null) {
@@ -724,6 +762,8 @@ object VideoPlaybackEngine {
           appContext?.let { schedulePersistPositions(it, immediate = true) }
         }
       }
+      emitState()
+    } else if (hadPendingPrepare) {
       emitState()
     }
   }

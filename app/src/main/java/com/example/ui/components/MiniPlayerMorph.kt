@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -47,6 +48,7 @@ import com.example.ui.screens.MusicPlayerScreen
 import com.example.ui.theme.LocalSonvaGlass
 import com.example.ui.viewmodel.LyricsUiState
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -55,9 +57,12 @@ class MiniPlayerMorphState(
   private val scope: CoroutineScope,
 ) {
   private val animatable = Animatable(0f)
+  private var animationJob: Job? = null
+  private var animationSeq: Long = 0L
+  private var snappedCollapsedSync by mutableStateOf(false)
 
   val progress: Float
-    get() = animatable.value
+    get() = if (snappedCollapsedSync) 0f else animatable.value
 
   var targetExpanded by mutableStateOf(false)
     private set
@@ -81,7 +86,7 @@ class MiniPlayerMorphState(
   private var dragStartedExpanded = false
 
   val isActive: Boolean
-    get() = progress > 0.001f || isDragging || targetExpanded
+    get() = !snappedCollapsedSync && (animatable.value > 0.001f || isDragging || targetExpanded)
 
   fun updateMiniBarBounds(coords: LayoutCoordinates) {
     if (!coords.isAttached) return
@@ -108,9 +113,13 @@ class MiniPlayerMorphState(
   }
 
   fun expand() {
+    val seq = ++animationSeq
+    animationJob?.cancel()
+    snappedCollapsedSync = false
     isDragging = false
     targetExpanded = true
-    scope.launch {
+    animationJob = scope.launch {
+      if (seq != animationSeq) return@launch
       animatable.animateTo(
         targetValue = 1f,
         animationSpec = spring(
@@ -122,9 +131,13 @@ class MiniPlayerMorphState(
   }
 
   fun collapse() {
+    val seq = ++animationSeq
+    animationJob?.cancel()
+    snappedCollapsedSync = false
     isDragging = false
     targetExpanded = false
-    scope.launch {
+    animationJob = scope.launch {
+      if (seq != animationSeq) return@launch
       animatable.animateTo(
         targetValue = 0f,
         animationSpec = spring(
@@ -136,35 +149,51 @@ class MiniPlayerMorphState(
   }
 
   fun snapCollapsed() {
+    val seq = ++animationSeq
+    animationJob?.cancel()
+    snappedCollapsedSync = true
     isDragging = false
     targetExpanded = false
-    scope.launch {
+    animationJob = scope.launch {
       animatable.snapTo(0f)
+      if (seq == animationSeq) {
+        snappedCollapsedSync = false
+      }
     }
   }
 
   fun onDragStart() {
-    dragStartedExpanded = animatable.value >= 0.5f
+    val seq = ++animationSeq
+    animationJob?.cancel()
+    dragStartedExpanded = progress >= 0.5f
+    snappedCollapsedSync = false
     lastDragDeltaY = 0f
     isDragging = true
-    scope.launch {
-      animatable.stop()
+    animationJob = scope.launch {
+      if (seq == animationSeq) {
+        animatable.stop()
+      }
     }
   }
 
   fun onDragDelta(dragAmountY: Float) {
+    val seq = ++animationSeq
+    animationJob?.cancel()
+    snappedCollapsedSync = false
     lastDragDeltaY = dragAmountY
     val miniH = miniBarBounds?.height ?: 180f
     val travel = (containerHeightPx - miniH).coerceAtLeast(360f)
     val next = (animatable.value - (dragAmountY / travel)).coerceIn(0f, 1f)
-    scope.launch {
-      animatable.snapTo(next)
+    animationJob = scope.launch {
+      if (seq == animationSeq) {
+        animatable.snapTo(next)
+      }
     }
   }
 
   fun onDragEnd() {
     isDragging = false
-    val current = animatable.value
+    val current = progress
     val shouldExpand = when {
       lastDragDeltaY < -8f -> true
       lastDragDeltaY > 8f -> false
@@ -180,7 +209,7 @@ class MiniPlayerMorphState(
 
   fun onDragCancel() {
     isDragging = false
-    if (animatable.value >= 0.5f) {
+    if (progress >= 0.5f) {
       expand()
     } else {
       collapse()
@@ -226,6 +255,11 @@ fun SonvaMorphPlayerOverlay(
   if (!morphState.isActive) return
 
   val track = playbackState.currentTrack
+  LaunchedEffect(track == null, morphState.isActive) {
+    if (track == null && morphState.isActive) {
+      morphState.snapCollapsed()
+    }
+  }
   if (track == null && !morphState.targetExpanded && morphState.progress <= 0.001f) {
     return
   }

@@ -11,7 +11,9 @@ import com.example.ui.SonvaApp
 class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    if (savedInstanceState == null) {
+      requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    }
     enableEdgeToEdge()
     MediaEngineHolder.prepareForAppLaunch(this)
     setContent {

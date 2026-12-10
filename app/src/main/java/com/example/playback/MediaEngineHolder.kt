@@ -1346,7 +1346,9 @@ object MediaEngineHolder {
 
       p.setMediaItems(entries.map { buildMediaItem(it) }, safeIndex, safePos)
       p.prepare()
-      VideoPlaybackEngine.pauseIfPlaying()
+      if (autoPlay) {
+        VideoPlaybackEngine.pauseIfPlaying()
+      }
       p.playWhenReady = autoPlay
 
       MediaPreferences.saveQueueSession(ctx, queueEntries, currentQueueSource, safeIndex, safePos)
@@ -1631,6 +1633,7 @@ object MediaEngineHolder {
   fun togglePlayPause() {
     withEnsuredPlayer { p, ctx ->
       if (p.isPlaying) {
+        pendingPauseOrigin = PauseOrigin.USER
         p.pause()
       } else {
         if (p.playbackState == Player.STATE_ENDED && p.mediaItemCount > 0) {

@@ -201,3 +201,31 @@
   - **نجح `33/33` اختباراً عبر 5 حزم (`0` فشل، `0` أخطاء، `0` تجاوز)** (`VersePreferencesPersistenceTest` `5/5` في `18.902s`، `FourScreensThemeAndProFeaturesRobolectricTest` `6/6` في `3.680s`، `MusicPlayerRobolectricTest` `6/6` في `3.227s`، `SonvaUiRobolectricTest` `8/8` في `2.555s`، `Phase1PreferencesPersistenceTest` `8/8` في `0.429s`).
 - اختبارات الأجهزة الفعلية: تبقى **`UNVERIFIED`** (لا يتوفر Emulator/ADB في بيئة الخادم).
 
+---
+
+## [2026-12-10] — تنفيذ وإغلاق `RM-09`: تحسينات انتقال المشغّل وتنسيق المقاطعات (`TD-008`)
+
+### التغييرات المنفذة
+- `app/src/main/java/com/example/ui/navigation/PlayerTransitionCoordinator.kt` *(جديد)*:
+  - توحيد حسم الاتجاه في `resolveAppRequestedOrientation(...)` عبر حالات `VideoPlayerRoute` (مع أولوية `videoLandscapeOverride` على `videoAutoRotateFullscreen`) و`MusicPlayerRoute` / `isExpandedMusicPlayer` وباقي الشاشات المقفلة عمودياً.
+  - إضافة `resolveVideoForPlayerRoute(...)` لمنع تمرير `VideoItem` قديم لا يطابق `routeVideoId` أثناء إعادة الإنشاء أو التحديث غير المتزامن.
+  - إضافة `evaluateVideoRouteNavigation(...)` و`navigateSingleTopRoute(...)` لمنع الدفع المكرر لمسار الفيديو والانتقال المتكرر للشاشات الفرعية عند النقر المزدوج.
+- `app/src/main/java/com/example/MainActivity.kt`:
+  - قصر فرض `ActivityInfo.SCREEN_ORIENTATION_PORTRAIT` في `onCreate` على البداية الباردة (`savedInstanceState == null`) مع الحفاظ على استعادة توجيه المسار النشط عند إعادة إنشاء الـ Activity.
+- `app/src/main/java/com/example/ui/components/MiniPlayerMorph.kt`:
+  - معالجة سباقات التحول ووميض الإطار الفارغ في `MiniPlayerMorphState` عبر متتبّع المهام التسلسلي (`animationJob` / `animationSeq`) و`snappedCollapsedSync` بحيث يصبح `progress = 0f` و`isActive = false` لحظياً فور استدعاء `snapCollapsed()`، وإضافة انهيار تلقائي في `SonvaMorphPlayerOverlay` عندما يصبح `currentTrack == null`.
+- `app/src/main/java/com/example/playback/VideoPlaybackEngine.kt` و`MediaEngineHolder.kt` و`SonvaPlayerViewModel.kt`:
+  - جعل `VideoPlaybackEngine.openAndPlay(..., forceRestart = false)` متكرراً آمناً دون إعادة تهيئة أو مسح حالة الجلسة للفيديو النشط نفسه، مع إلغاء `pendingPlaybackPrepareJob` وإيقاف `playWhenReady` في `pauseIfPlaying()` ومنع بدء خدمة الخلفية لمقاطع الخزنة.
+  - تعديل `MediaEngineHolder.loadQueue` لإيقاف الفيديو فقط عند `autoPlay == true`، وتأكيد `PauseOrigin.USER` عند الإيقاف في `togglePlayPause()`، وتمرير `isHiddenVault` و`forceRestart` في `SonvaPlayerViewModel.openVideo(...)`.
+- `app/src/main/java/com/example/ui/screens/VideoPlayerScreen.kt` و`ui/SonvaApp.kt`:
+  - إسناد إدارة الاتجاه مركزياً لـ `SonvaApp` عبر `manageOrientationLocally = false` ومنع `DisposableEffect.onDispose` المؤخرة في `VideoPlayerScreen` من طمس اتجاه المسار التالي.
+  - تطبيق `EnterTransition.None` لمسار `VideoPlayerRoute` في `NavHost` للقضاء على وميض الخلفية، واستبعاد `MusicPlayerRoute` عن تراكب `SonvaMorphPlayerOverlay` دون حذف أي مسار، وانهيار `morphState` لحظياً قبل أي تنقل، وقراءة أحدث حالة فيديو في `onBack`.
+- `app/src/test/java/com/example/PlayerTransitionAndInterruptionTest.kt` *(جديد)*:
+  - إضافة `10` اختبارات تغطي الاتجاه، منع البيانات القديمة، منع دفع المسارات المكرر، تصفير `snapCollapsed()` الفوري وانهيار غياب المقطع، عدم إعادة تهيئة الفيديو النشط، عدم مقاطعة الفيديو في `loadQueue(autoPlay = false)`، إلغاء التحضير المعلّق، صون اتجاه المضيف عند `onDispose`، وإيقاف الموسيقى عند بدء الفيديو.
+
+### التحقق والنتائج
+- `compile_applet`: **نجح (`Build succeeded - the applet is compiled`)**.
+- `./gradlew :app:testDebugUnitTest --tests "com.example.PlayerTransitionAndInterruptionTest" --tests "com.example.OrientationLockRobolectricTest" --tests "com.example.MiniPlayerMorphRobolectricTest" --tests "com.example.PlayitVideoPlayerRobolectricTest" --tests "com.example.StartupActivityRecreationRobolectricTest" --tests "com.example.VideoPositionPersistenceRobolectricTest" --console=plain`:
+  - **نجح `29/29` اختباراً عبر 6 حزم (`0` فشل، `0` أخطاء، `0` تجاوز)** خلال `35s`.
+- اختبارات الأجهزة الفعلية: تبقى **`UNVERIFIED`** (لا يتوفر Emulator/ADB في بيئة الخادم).
+

@@ -5,7 +5,29 @@
 
 ---
 
-## ملخص آخر جلسة تحقق (`2026-12-10` — تنفيذ `RM-07`: حفظ تفضيلات `Verse` الدائم وتوضيح الروابط الخارجية)
+## ملخص آخر جلسة تحقق (`2026-12-10` — تنفيذ `RM-09`: تحسينات انتقال المشغّل وتنسيق المقاطعات)
+
+| نوع الفحص | الأمر / الأداة | النتيجة الفعلية | الحالة | ملاحظات دقيقة |
+|---|---|---|---|---|
+| **البناء والتصريف الكامل (Build Verification)** | `compile_applet` | **نجح** (`Build succeeded - the applet is compiled`) | `VERIFIED` | لا توجد أخطاء تصريف بعد إضافة `PlayerTransitionCoordinator.kt` وتعديل `MainActivity.kt`, `MiniPlayerMorph.kt`, `VideoPlaybackEngine.kt`, `MediaEngineHolder.kt`, `SonvaPlayerViewModel.kt`, `VideoPlayerScreen.kt`, `SonvaApp.kt` |
+| **اختبارات الانتقال والمقاطعات والتراجعات (`RM-09`)** | `./gradlew :app:testDebugUnitTest --tests "com.example.PlayerTransitionAndInterruptionTest" --tests "com.example.OrientationLockRobolectricTest" --tests "com.example.MiniPlayerMorphRobolectricTest" --tests "com.example.PlayitVideoPlayerRobolectricTest" --tests "com.example.StartupActivityRecreationRobolectricTest" --tests "com.example.VideoPositionPersistenceRobolectricTest" --console=plain` | **نجح `29/29` عبر 6 حزم (`0` فشل، `0` أخطاء، `0` تجاوز)** خلال `35s` | `VERIFIED` | `PlayerTransitionAndInterruptionTest` (`10/10`, `4.234s`), `OrientationLockRobolectricTest` (`3/3`, `3.780s`), `MiniPlayerMorphRobolectricTest` (`3/3`, `16.076s`), `PlayitVideoPlayerRobolectricTest` (`3/3`, `1.920s`), `StartupActivityRecreationRobolectricTest` (`2/2`, `1.271s`), `VideoPositionPersistenceRobolectricTest` (`8/8`, `1.952s`) |
+| **اختبارات الأجهزة الفعلية والمحاكي (Runtime)** | غير متاح في بيئة الخادم (لا يوجد Emulator/ADB) | **لم يُنفّذ** | `UNVERIFIED` | السلاسة البصرية الفعلية لسطح `TextureView` والدوران على الأجهزة الحقيقية واختبار `Surface` والتمرير بالعتاد تتطلب جهاز Android فعلياً |
+
+### الاختبارات العشرة الجديدة في `RM-09` (`PlayerTransitionAndInterruptionTest.kt` — `10/10` ناجحة خلال `4.234s`)
+1. `orientation resolver enforces portrait defaults, unlocks music player, and respects video override`: التحقق من مرجعية الاتجاه الموحدة لجميع الحالات.
+2. `resolveVideoForPlayerRoute rejects stale mismatched snapshot and engine videos`: التحقق من عدم استخدام فيديو قديم لا يطابق معرّف المسار.
+3. `evaluateVideoRouteNavigation deduplicates active video and replaces different video`: منع الدفع المكرر لمسار الفيديو نفسه واستبداله النظيف عند اختلاف الفيديو أو حالة الخزنة.
+4. `MiniPlayerMorphState snapCollapsed synchronously zeroes progress and collapses null track overlay`: تصفير `progress`/`isActive` فورياً في الإطار نفسه وانهيار التراكب عند غياب المقطع.
+5. `VideoPlaybackEngine openAndPlay deduplicates duplicate open and preserves session state unless forceRestart`: عدم إعادة إنشاء/تهيئة الفيديو النشط وحفظ حالة `A-B` إلا عند `forceRestart = true`.
+6. `MediaEngineHolder loadQueue autoPlay=false leaves active video playing while autoPlay=true pauses video`: عدم مقاطعة الفيديو عند تحميل طابور موسيقى صامت وإيقافه عند التشغيل الفعلي.
+7. `VideoPlaybackEngine pauseIfPlaying cancels pending hydration prepare job`: إلغاء تحضير الفيديو المعلّق قبل التهيئة حتى لا يسرق الصوت بعد بدء الموسيقى.
+8. `VideoPlayerScreen with manageOrientationLocally false preserves host orientation on dispose`: عدم طمس توجيه المضيف أثناء تلاشي خروج `VideoPlayerScreen`.
+9. `VideoPlaybackEngine openAndPlay pauses active music playback`: التحقق من إيقاف `playWhenReady` للموسيقى فوراً عند فتح وتشغيل الفيديو.
+10. `MiniPlayerMorphState rapid expand-collapse-expand settles cleanly expanded`: ثبات السباقات السريعة لحالة التمدد والانكماش.
+
+---
+
+## ملخص جلسة التحقق السابقة (`2026-12-10` — تنفيذ `RM-07`: حفظ تفضيلات `Verse` الدائم وتوضيح الروابط الخارجية)
 
 | نوع الفحص | الأمر / الأداة | النتيجة الفعلية | الحالة | ملاحظات دقيقة |
 |---|---|---|---|---|

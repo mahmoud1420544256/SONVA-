@@ -160,6 +160,10 @@ fun VideoPlayerScreen(
   onCancelSleepTimer: () -> Unit = {},
   fromHiddenVault: Boolean = false,
   manageFlagSecureLocally: Boolean = true,
+  manageOrientationLocally: Boolean = true,
+  isLandscapeOverride: Boolean? = null,
+  onLandscapeChanged: ((Boolean) -> Unit)? = null,
+  onRetryVideo: ((VideoItem) -> Unit)? = null,
   defaultResizeIndex: Int = 0,
   autoRotateFullscreen: Boolean = false,
 ) {
@@ -188,7 +192,12 @@ fun VideoPlayerScreen(
   var showControls by remember { mutableStateOf(true) }
   var isLocked by remember { mutableStateOf(false) }
   var showUnlockPill by remember { mutableStateOf(false) }
-  var isLandscape by remember { mutableStateOf(autoRotateFullscreen) }
+  var localLandscape by remember { mutableStateOf(autoRotateFullscreen) }
+  val isLandscape = if (!manageOrientationLocally && isLandscapeOverride != null) {
+    isLandscapeOverride
+  } else {
+    localLandscape
+  }
   var showSpeedMenu by remember { mutableStateOf(false) }
   var showTracksSheet by remember { mutableStateOf(false) }
   var showProToolsSheet by remember { mutableStateOf(false) }
@@ -250,9 +259,9 @@ fun VideoPlayerScreen(
     }
   }
 
-  LaunchedEffect(autoRotateFullscreen, video?.id) {
-    if (autoRotateFullscreen && video != null) {
-      isLandscape = true
+  LaunchedEffect(manageOrientationLocally, autoRotateFullscreen, video?.id) {
+    if (manageOrientationLocally && autoRotateFullscreen && video != null) {
+      localLandscape = true
       activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     }
   }
@@ -301,10 +310,12 @@ fun VideoPlayerScreen(
     }
   }
 
-  DisposableEffect(Unit) {
+  DisposableEffect(manageOrientationLocally) {
     val prevBrightness = activity?.window?.attributes?.screenBrightness
     onDispose {
-      activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+      if (manageOrientationLocally) {
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+      }
       if (activity != null) {
         runCatching {
           val controller = WindowCompat.getInsetsController(activity.window, view)
@@ -533,7 +544,7 @@ fun VideoPlayerScreen(
           retryLabel = strings.retryBtn,
           chrome = chrome,
           accent = accent,
-          onRetry = { onStartVideo(video) },
+          onRetry = { (onRetryVideo ?: onStartVideo)(video) },
           modifier = Modifier.align(Alignment.Center),
         )
       }
@@ -1037,11 +1048,16 @@ fun VideoPlayerScreen(
 
                       IconButton(
                         onClick = {
-                          isLandscape = !isLandscape
-                          activity?.requestedOrientation = if (isLandscape) {
-                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                          val nextLandscape = !isLandscape
+                          localLandscape = nextLandscape
+                          if (manageOrientationLocally) {
+                            activity?.requestedOrientation = if (nextLandscape) {
+                              ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                            } else {
+                              ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                            }
                           } else {
-                            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                            onLandscapeChanged?.invoke(nextLandscape)
                           }
                         },
                         modifier = Modifier
