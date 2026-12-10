@@ -15,6 +15,7 @@ import com.example.data.model.PlaybackSnapshot
 import com.example.data.model.QueueSource
 import com.example.data.model.TrackSortOrder
 import com.example.data.model.VideoItem
+import com.example.data.model.VerseTrackPreferences
 import com.example.data.model.VisualizerFrame
 import com.example.data.model.VisualizerStyle
 import com.example.data.preferences.UserPreferencesRepository
@@ -22,18 +23,32 @@ import com.example.playback.MediaEngineHolder
 import com.example.playback.QueueReorderResolver
 import com.example.playback.VideoPlaybackEngine
 import com.example.playback.VideoPlaybackSnapshot
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class LyricsUiState(
   val trackId: String? = null,
   val lines: List<LyricLine> = emptyList(),
   val sourceType: LyricsSourceType = LyricsSourceType.NONE,
   val isLoading: Boolean = false,
+  val syncOffsetMs: Long = VerseTrackPreferences.DEFAULT_SYNC_OFFSET_MS,
+  val fontScaleLevel: Int = VerseTrackPreferences.DEFAULT_FONT_SCALE_LEVEL,
+)
+
+private data class PendingVerseOverride(
+  val syncOffsetMs: Long? = null,
+  val syncGen: Long = 0L,
+  val fontScaleLevel: Int? = null,
+  val fontGen: Long = 0L,
 )
 
 class SonvaPlayerViewModel(application: Application) : AndroidViewModel(application) {
@@ -59,12 +74,44 @@ class SonvaPlayerViewModel(application: Application) : AndroidViewModel(applicat
   private val _lyricsState = MutableStateFlow(LyricsUiState())
   val lyricsState: StateFlow<LyricsUiState> = _lyricsState.asStateFlow()
 
+  private var versePendingSeq = 0L
+  private val _pendingVersePrefs = MutableStateFlow<Map<String, PendingVerseOverride>>(emptyMap())
+  private val persistedVersePrefs: StateFlow<Map<String, VerseTrackPreferences>> =
+    prefs.verseTrackPreferencesFlow
+      .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+  val verseTrackPreferences: StateFlow<Map<String, VerseTrackPreferences>> = combine(
+    persistedVersePrefs,
+    _pendingVersePrefs,
+  ) { persisted, pending ->
+    effectiveVersePreferencesMap(persisted, pending)
+  }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
   private var lastLoadedLyricsTrackId: String? = null
+  private var lastLoadedLyricsTrackKey: String? = null
+  private var lyricsLoadJob: Job? = null
 
   init {
     viewModelScope.launch {
       canvasSettings.collect { cfg ->
         MediaEngineHolder.visualizerEngine.updateConfig(cfg)
+      }
+    }
+    viewModelScope.launch {
+      verseTrackPreferences.collect { prefsMap ->
+        val activeKey = lastLoadedLyricsTrackKey ?: _lyricsState.value.trackId?.takeIf { it.isNotBlank() }
+        if (activeKey != null) {
+          val trackPrefs = prefsMap[activeKey] ?: VerseTrackPreferences()
+          val current = _lyricsState.value
+          if (current.syncOffsetMs != trackPrefs.syncOffsetMs ||
+            current.fontScaleLevel != trackPrefs.fontScaleLevel
+          ) {
+            _lyricsState.value = current.copy(
+              syncOffsetMs = trackPrefs.syncOffsetMs,
+              fontScaleLevel = trackPrefs.fontScaleLevel,
+            )
+          }
+        }
       }
     }
     viewModelScope.launch {
@@ -225,25 +272,148 @@ class SonvaPlayerViewModel(application: Application) : AndroidViewModel(applicat
     MediaEngineHolder.applyEqualizerState(reset, persist = true)
   }
 
-  fun loadLyricsForTrack(track: AudioTrack, allowOnline: Boolean) {
-    lastLoadedLyricsTrackId = track.id
+  private fun effectiveVersePreferencesMap(
+    persisted: Map<String, VerseTrackPreferences>,
+    pending: Map<String, PendingVerseOverride>,
+  ): Map<String, VerseTrackPreferences> {
+    if (pending.isEmpty()) return persisted
+    val merged = persisted.toMutableMap()
+    pending.forEach { (key, override) ->
+      val base = merged[key] ?: VerseTrackPreferences()
+      val effective = VerseTrackPreferences(
+        syncOffsetMs = override.syncOffsetMs ?: base.syncOffsetMs,
+        fontScaleLevel = override.fontScaleLevel ?: base.fontScaleLevel,
+        updatedAtMs = base.updatedAtMs,
+      ).normalized()
+      if (effective.isDefault) {
+        merged.remove(key)
+      } else {
+        merged[key] = effective
+      }
+    }
+    return merged
+  }
+
+  fun versePreferencesForTrack(
+    track: AudioTrack?,
+    prefsMap: Map<String, VerseTrackPreferences>? = null,
+  ): VerseTrackPreferences {
+    val key = VerseTrackPreferences.resolveTrackKey(track) ?: return VerseTrackPreferences()
+    val effectiveMap = prefsMap ?: effectiveVersePreferencesMap(
+      persisted = persistedVersePrefs.value,
+      pending = _pendingVersePrefs.value,
+    )
+    return effectiveMap[key] ?: VerseTrackPreferences()
+  }
+
+  fun updateVerseSyncOffset(track: AudioTrack?, syncOffsetMs: Long) {
+    val trackKey = VerseTrackPreferences.resolveTrackKey(track) ?: return
+    val clamped = syncOffsetMs.coerceIn(
+      VerseTrackPreferences.MIN_SYNC_OFFSET_MS,
+      VerseTrackPreferences.MAX_SYNC_OFFSET_MS,
+    )
+    if (versePreferencesForTrack(track).syncOffsetMs == clamped) return
+
+    val gen = ++versePendingSeq
+    _pendingVersePrefs.update { current ->
+      val existing = current[trackKey] ?: PendingVerseOverride()
+      current + (trackKey to existing.copy(syncOffsetMs = clamped, syncGen = gen))
+    }
+    if (lastLoadedLyricsTrackKey == trackKey || (track != null && _lyricsState.value.trackId == track.id)) {
+      _lyricsState.value = _lyricsState.value.copy(syncOffsetMs = clamped)
+    }
     viewModelScope.launch {
+      withContext(NonCancellable) {
+        try {
+          prefs.saveVerseTrackPreferences(trackKey = trackKey, syncOffsetMs = clamped)
+        } finally {
+          _pendingVersePrefs.update { current ->
+            val entry = current[trackKey] ?: return@update current
+            if (entry.syncGen != gen) {
+              current
+            } else {
+              val next = entry.copy(syncOffsetMs = null)
+              if (next.syncOffsetMs == null && next.fontScaleLevel == null) {
+                current - trackKey
+              } else {
+                current + (trackKey to next)
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  fun updateVerseFontScaleLevel(track: AudioTrack?, fontScaleLevel: Int) {
+    val trackKey = VerseTrackPreferences.resolveTrackKey(track) ?: return
+    val clamped = fontScaleLevel.coerceIn(
+      VerseTrackPreferences.MIN_FONT_SCALE_LEVEL,
+      VerseTrackPreferences.MAX_FONT_SCALE_LEVEL,
+    )
+    if (versePreferencesForTrack(track).fontScaleLevel == clamped) return
+
+    val gen = ++versePendingSeq
+    _pendingVersePrefs.update { current ->
+      val existing = current[trackKey] ?: PendingVerseOverride()
+      current + (trackKey to existing.copy(fontScaleLevel = clamped, fontGen = gen))
+    }
+    if (lastLoadedLyricsTrackKey == trackKey || (track != null && _lyricsState.value.trackId == track.id)) {
+      _lyricsState.value = _lyricsState.value.copy(fontScaleLevel = clamped)
+    }
+    viewModelScope.launch {
+      withContext(NonCancellable) {
+        try {
+          prefs.saveVerseTrackPreferences(trackKey = trackKey, fontScaleLevel = clamped)
+        } finally {
+          _pendingVersePrefs.update { current ->
+            val entry = current[trackKey] ?: return@update current
+            if (entry.fontGen != gen) {
+              current
+            } else {
+              val next = entry.copy(fontScaleLevel = null)
+              if (next.syncOffsetMs == null && next.fontScaleLevel == null) {
+                current - trackKey
+              } else {
+                current + (trackKey to next)
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  fun loadLyricsForTrack(track: AudioTrack, allowOnline: Boolean) {
+    val trackKey = VerseTrackPreferences.resolveTrackKey(track)
+    lastLoadedLyricsTrackId = track.id
+    lastLoadedLyricsTrackKey = trackKey
+    lyricsLoadJob?.cancel()
+    val initialPrefs = versePreferencesForTrack(track)
+    lyricsLoadJob = viewModelScope.launch {
       _lyricsState.value = _lyricsState.value.copy(
         trackId = track.id,
         isLoading = true,
+        syncOffsetMs = initialPrefs.syncOffsetMs,
+        fontScaleLevel = initialPrefs.fontScaleLevel,
       )
       val res = LyricsRepository.loadLyrics(ctx, track, prefs, allowOnlineFallback = allowOnline)
+      if (lastLoadedLyricsTrackKey != trackKey) return@launch
+      val currentPrefs = versePreferencesForTrack(track)
       _lyricsState.value = LyricsUiState(
         trackId = track.id,
         lines = res.lines,
         sourceType = res.source,
         isLoading = false,
+        syncOffsetMs = currentPrefs.syncOffsetMs,
+        fontScaleLevel = currentPrefs.fontScaleLevel,
       )
     }
   }
 
   fun saveCustomLyrics(track: AudioTrack, rawText: String) {
     val parsed = LyricsParser.parseSmart(rawText)
+    val trackPrefs = versePreferencesForTrack(track)
     viewModelScope.launch {
       prefs.saveCustomLyrics(track.id, parsed)
       _lyricsState.value = LyricsUiState(
@@ -251,6 +421,8 @@ class SonvaPlayerViewModel(application: Application) : AndroidViewModel(applicat
         lines = parsed,
         sourceType = LyricsSourceType.CUSTOM,
         isLoading = false,
+        syncOffsetMs = trackPrefs.syncOffsetMs,
+        fontScaleLevel = trackPrefs.fontScaleLevel,
       )
     }
   }

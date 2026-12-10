@@ -5,7 +5,24 @@
 
 ---
 
-## ملخص آخر جلسة تحقق (`2026-12-10` — تنفيذ `RM-05`: توطين إشعارات الصوت و`Echo`)
+## ملخص آخر جلسة تحقق (`2026-12-10` — تنفيذ `RM-07`: حفظ تفضيلات `Verse` الدائم وتوضيح الروابط الخارجية)
+
+| نوع الفحص | الأمر / الأداة | النتيجة الفعلية | الحالة | ملاحظات دقيقة |
+|---|---|---|---|---|
+| **البناء والتصريف الكامل (Build Verification)** | `compile_applet` | **نجح** (`Build succeeded - the applet is compiled`) | `VERIFIED` | لا توجد أخطاء تصريف بعد تعديل `MediaModels.kt`, `LegacyFlutterPrefsMigrator.kt`, `UserPreferencesRepository.kt`, `SonvaPlayerViewModel.kt`, `SonvaApp.kt`, `MusicPlayerScreen.kt`, `SonvaStrings.kt`, `LyricsScreens.kt` |
+| **اختبارات حفظ تفضيلات `Verse` والتراجعات المرتبطة (`RM-07`)** | `./gradlew :app:testDebugUnitTest --tests "com.example.VersePreferencesPersistenceTest" --tests "com.example.FourScreensThemeAndProFeaturesRobolectricTest" --tests "com.example.MusicPlayerRobolectricTest" --tests "com.example.SonvaUiRobolectricTest" --tests "com.example.Phase1PreferencesPersistenceTest" --console=plain` | **نجح `33/33` عبر 5 حزم (`0` فشل، `0` أخطاء، `0` تجاوز)** خلال `48s` | `VERIFIED` | `VersePreferencesPersistenceTest` (`5/5`, `18.902s`): حفظ واستعادة `syncOffsetMs` و`fontScaleLevel` لكل مقطع في DataStore، منع الكتابة الزائدة، هوية المقطع الآمنة، صمود `SonvaPlayerViewModel` عبر إعادة التشغيل والتبديل السريع، واجهة `LyricsScreen` وحساب الـ `Seek` مع الإزاحة، وتسميات الروابط الخارجية AR/EN/FR؛ إضافةً لنجاح `FourScreensThemeAndProFeaturesRobolectricTest` (`6/6`, `3.680s`) و`MusicPlayerRobolectricTest` (`6/6`, `3.227s`) و`SonvaUiRobolectricTest` (`8/8`, `2.555s`) و`Phase1PreferencesPersistenceTest` (`8/8`, `0.429s`) |
+| **اختبارات الأجهزة الفعلية والمحاكي (Runtime)** | غير متاح في بيئة الخادم (لا يوجد Emulator/ADB) | **لم يُنفّذ** | `UNVERIFIED` | سلوك المتصفح الخارجي وإعادة تشغيل الجهاز الفعلي يتطلبان جهاز Android حقيقياً |
+
+### الاختبارات الخمسة الجديدة في `RM-07` (`VersePreferencesPersistenceTest.kt` — `5/5` ناجحة خلال `18.902s`)
+1. `saves and restores per-track syncOffsetMs and fontScaleLevel across repository recreation`: استمرارية القيم المستقلة لكل مقطع عبر إعادة إنشاء `UserPreferencesRepository` على نفس ملف DataStore، ومنع الكتابات المكررة، وإزالة السجل عند إعادته إلى الافتراضي.
+2. `track identity handles incomplete metadata safely without cross-track collisions`: التحقق من `resolveTrackKey` عبر `id` ثم `__uri__` ثم `__path__`، وتجاهل المقاطع عديمة البيانات الوصفية/الفارغة دون تداخل أو كتابات زائدة.
+3. `SonvaPlayerViewModel persists across simulated process restart and rapid track switches`: التحقق من التحديث الفوري دون وميض، وإلغاء القراءة القديمة عند التبديل السريع، وبقاء التفضيلات بعد تدمير `ViewModelStore` وإعادة إنشاء `DataStore` و`ViewModel`.
+4. `LyricsScreen restores per-track preferences and preserves seek and offset sync behavior`: التحقق من واجهة `LyricsScreen` عند ضبط `+1.0s`/`L` و`-0.5s`/`S` لمقطعين مختلفين، وحساب `onSeekTo(line.timeMs - syncOffsetMs)`، واستعادة تفضيلات كل مقطع بعد التخلص من الشاشة والعودة إليها.
+5. `external search and translation labels are explicit across AR EN FR and preserve URLs`: التحقق من وضوح التسميات الخارجية (`Google` / `Genius` / `Translate via Google`) عبر اللغات الثلاث وأيقونة/أزرار الترجمة في الشريط السفلي وقائمة الثلاث نقاط وحالة الفراغ مع إرسال نوايا `ACTION_VIEW` إلى نفس الروابط المعتمدة.
+
+---
+
+## ملخص جلسة التحقق السابقة (`2026-12-10` — تنفيذ `RM-05`: توطين إشعارات الصوت و`Echo`)
 
 | نوع الفحص | الأمر / الأداة | النتيجة الفعلية | الحالة | ملاحظات دقيقة |
 |---|---|---|---|---|

@@ -552,12 +552,15 @@ fun MusicPlayerScreen(
     }
   }
 
-  val activeLyricPair = remember(lyricsState.lines, playbackState.positionMs) {
+  val activeLyricPair = remember(lyricsState.lines, playbackState.positionMs, lyricsState.syncOffsetMs) {
     val lines = lyricsState.lines
     if (lines.isEmpty()) {
       null to null
     } else {
-      val idx = LyricsParser.findActiveLineIndex(lines, playbackState.positionMs)
+      val idx = LyricsParser.findActiveLineIndex(
+        lines,
+        (playbackState.positionMs + lyricsState.syncOffsetMs).coerceAtLeast(0L),
+      )
       if (idx in lines.indices) {
         lines[idx].text to lines.getOrNull(idx + 1)?.text
       } else {
@@ -1034,9 +1037,12 @@ fun MusicPlayerScreen(
         // LANDSCAPE 3-COLUMN PLAYER (theme-adaptive across LIGHT / DARK / COLORFUL)
         val queueListState = rememberLazyListState()
         val lyricsListState = rememberLazyListState()
-        val activeLyricIdx = remember(lyricsState.lines, playbackState.positionMs) {
+        val activeLyricIdx = remember(lyricsState.lines, playbackState.positionMs, lyricsState.syncOffsetMs) {
           if (lyricsState.lines.isEmpty()) -1
-          else LyricsParser.findActiveLineIndex(lyricsState.lines, playbackState.positionMs)
+          else LyricsParser.findActiveLineIndex(
+            lyricsState.lines,
+            (playbackState.positionMs + lyricsState.syncOffsetMs).coerceAtLeast(0L),
+          )
         }
 
         LaunchedEffect(playbackState.currentIndex, playbackState.queue.size) {

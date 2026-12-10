@@ -678,6 +678,10 @@ fun SonvaApp(
           if (track != null && lyricsState.trackId != track.id && !lyricsState.isLoading) {
             playerVm.loadLyricsForTrack(track, allowOnline = false)
           }
+          val versePrefsMap by playerVm.verseTrackPreferences.collectAsStateWithLifecycle()
+          val trackVersePrefs = remember(track, versePrefsMap) {
+            playerVm.versePreferencesForTrack(track, versePrefsMap)
+          }
           LyricsScreen(
             track = track,
             playbackState = playbackState,
@@ -689,6 +693,9 @@ fun SonvaApp(
             onPlayPause = playerVm::togglePlayPause,
             onNext = playerVm::next,
             onPrevious = playerVm::previous,
+            persistedPrefs = trackVersePrefs,
+            onSyncOffsetChange = playerVm::updateVerseSyncOffset,
+            onFontScaleChange = playerVm::updateVerseFontScaleLevel,
           )
         }
 

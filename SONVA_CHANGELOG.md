@@ -174,3 +174,30 @@
 - `./gradlew :app:testDebugUnitTest --tests "com.example.EchoNotificationLocalizationTest" --tests "com.example.PlaybackMediaSessionNotificationTest" --console=plain`:
   - **نجح `9/9` اختبارات عبر الحزمتين (`0` فشل، `0` أخطاء، `0` تجاوز)** (`EchoNotificationLocalizationTest` `5/5` في `10.746s`، `PlaybackMediaSessionNotificationTest` `4/4` في `0.312s`).
 - اختبارات الأجهزة الفعلية: تبقى **`UNVERIFIED`** (لم يتوفر Emulator/ADB في بيئة الخادم).
+
+---
+
+## [2026-12-10] — تنفيذ وإغلاق `RM-07`: حفظ تفضيلات `Verse` الدائم وتوضيح الروابط الخارجية (`TD-012`)
+
+### التغييرات المنفذة
+- `app/src/main/java/com/example/data/model/MediaModels.kt`:
+  - إضافة نموذج `VerseTrackPreferences(syncOffsetMs, fontScaleLevel, updatedAtMs)` مع الحدود المعتمدة (`[-15_000L, +15_000L]` و`0..2` الافتراضي `1`)، ودالة `resolveTrackKey(track: AudioTrack?)` لاشتقاق معرّف مستقر للمقطع (`AudioTrack.id` أولاً ثم احتياطات `__uri__:` / `__path__:` / `__meta__:` الآمنة، أو `null` عند غياب أي هوية موثوقة).
+- `app/src/main/java/com/example/data/preferences/LegacyFlutterPrefsMigrator.kt` و`UserPreferencesRepository.kt`:
+  - إضافة مفتاح DataStore `UserPrefKeys.VERSE_TRACK_PREFERENCES_JSON` (`verse_track_preferences_v1`) وتدفق `verseTrackPreferencesFlow` ودوال القراءة والحفظ والتحديث (`getVerseTrackPreferences`, `updateVerseSyncOffset`, `updateVerseFontScaleLevel`, `saveVerseTrackPreferences`).
+  - تطبيق كتابة ذرية تتجنب الكتابات غير الضرورية عند ثبات القيم، وتزيل السجل عند عودته إلى الافتراضي (`isDefault`)، وتقلّم المخزون عند تجاوز `MAX_VERSE_TRACK_PREFERENCES = 500` بالأحدث استخداماً دون مساس بصيغة النسخ الاحتياطي `v1`.
+- `app/src/main/java/com/example/ui/viewmodel/SonvaPlayerViewModel.kt`:
+  - توسيع `LyricsUiState` بـ `syncOffsetMs` و`fontScaleLevel` مع قيم افتراضية متوافقة رجعياً، وإضافة `verseTrackPreferences: StateFlow<Map<String, VerseTrackPreferences>>` بدمج متفائل (`PendingVerseOverride` بأرقام تسلسل أحادية الاتجاه و`withContext(NonCancellable)`) وقراءة متزامنة في `versePreferencesForTrack` وإلغاء مهام `lyricsLoadJob` السابقة عند التبديل السريع بين المقاطع.
+- `app/src/main/java/com/example/ui/SonvaApp.kt` و`app/src/main/java/com/example/ui/screens/MusicPlayerScreen.kt`:
+  - ربط `LyricsRoute` بتفضيلات المقطع من `playerVm.verseTrackPreferences` وردود الفعل الفورية للحفظ؛ وتطبيق `lyricsState.syncOffsetMs` على معاينة الكلمات الحية داخل `MusicPlayerScreen` في الوضعين العمودي والأفقي.
+- `app/src/main/java/com/example/ui/i18n/SonvaStrings.kt` و`app/src/main/java/com/example/ui/screens/LyricsScreens.kt`:
+  - ربط حالة الإزاحة وحجم الخط في `LyricsScreen` بتفضيلات المقطع المستمرة مع استرجاع كل مقطع بشكل مستقل عند تبديل المقاطع أو إغلاق الشاشة/التطبيق.
+  - توضيح تسميات البحث والترجمة الخارجية عبر العربية والإنجليزية والفرنسية (`Search Google (External)` / `بحث Google (رابط خارجي)` / `Google (lien externe)`، و`Genius` و`Translate via Google (External)`) مع أيقونة `OpenInNew` وإدراج خيار الترجمة في قائمة الثلاث نقاط دون تغيير الروابط الخارجية أو إعادة تصميم الشاشة.
+- `app/src/test/java/com/example/VersePreferencesPersistenceTest.kt` *(جديد)*:
+  - إضافة `5` اختبارات Robolectric تغطي: الحفظ والاستعادة عبر إعادة إنشاء `UserPreferencesRepository` ومنع الكتابات المكررة؛ سلامة هوية المقطع والبيانات الناقصة/الخالية؛ صمود `SonvaPlayerViewModel` عبر محاكاة قتل العملية والتبديل السريع؛ سلوك واجهة `LyricsScreen` وحساب `onSeekTo` مع الإزاحة؛ ووضوح تسميات الروابط الخارجية عبر AR/EN/FR وبقاء عناوين URL نفسها.
+
+### التحقق والنتائج
+- `compile_applet`: **نجح (`Build succeeded - the applet is compiled`)**.
+- `./gradlew :app:testDebugUnitTest --tests "com.example.VersePreferencesPersistenceTest" --tests "com.example.FourScreensThemeAndProFeaturesRobolectricTest" --tests "com.example.MusicPlayerRobolectricTest" --tests "com.example.SonvaUiRobolectricTest" --tests "com.example.Phase1PreferencesPersistenceTest" --console=plain`:
+  - **نجح `33/33` اختباراً عبر 5 حزم (`0` فشل، `0` أخطاء، `0` تجاوز)** (`VersePreferencesPersistenceTest` `5/5` في `18.902s`، `FourScreensThemeAndProFeaturesRobolectricTest` `6/6` في `3.680s`، `MusicPlayerRobolectricTest` `6/6` في `3.227s`، `SonvaUiRobolectricTest` `8/8` في `2.555s`، `Phase1PreferencesPersistenceTest` `8/8` في `0.429s`).
+- اختبارات الأجهزة الفعلية: تبقى **`UNVERIFIED`** (لا يتوفر Emulator/ADB في بيئة الخادم).
+

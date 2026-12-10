@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.AppLanguage
+import com.example.data.model.AudioTrack
 import com.example.data.model.BackgroundSettings
 import com.example.data.model.BassBoostMode
 import com.example.data.model.CacheStorageStats
@@ -29,6 +30,7 @@ import com.example.data.model.VideoPlaybackPositionEntry
 import com.example.data.model.VideoSortField
 import com.example.data.model.VideoSortSpec
 import com.example.data.model.VideoViewMode
+import com.example.data.model.VerseTrackPreferences
 import com.example.data.model.VisualizerStyle
 import com.example.data.model.VolumeSyncState
 import com.example.playback.EchoNotificationLocalizer
@@ -232,6 +234,10 @@ class UserPreferencesRepository private constructor(
 
   val lyricsAvailableCountFlow: Flow<Int> = safeData.map { prefs ->
     prefs[UserPrefKeys.LYRICS_AVAILABLE_TRACKS]?.size ?: 0
+  }
+
+  val verseTrackPreferencesFlow: Flow<Map<String, VerseTrackPreferences>> = safeData.map { prefs ->
+    decodeVerseTrackPreferences(prefs[UserPrefKeys.VERSE_TRACK_PREFERENCES_JSON])
   }
 
   val equalizerStateFlow: Flow<EqualizerState> = safeData.map { prefs ->
@@ -742,6 +748,73 @@ class UserPreferencesRepository private constructor(
     }
   }
 
+  suspend fun getVerseTrackPreferences(track: AudioTrack?): VerseTrackPreferences {
+    val trackKey = VerseTrackPreferences.resolveTrackKey(track) ?: return VerseTrackPreferences()
+    return getVerseTrackPreferencesByKey(trackKey)
+  }
+
+  suspend fun getVerseTrackPreferencesByKey(trackKey: String): VerseTrackPreferences {
+    val cleanKey = trackKey.trim()
+    if (cleanKey.isEmpty()) return VerseTrackPreferences()
+    val raw = safeData.first()[UserPrefKeys.VERSE_TRACK_PREFERENCES_JSON]
+    return decodeVerseTrackPreferences(raw)[cleanKey] ?: VerseTrackPreferences()
+  }
+
+  suspend fun updateVerseSyncOffset(track: AudioTrack?, syncOffsetMs: Long) {
+    val trackKey = VerseTrackPreferences.resolveTrackKey(track) ?: return
+    saveVerseTrackPreferences(trackKey = trackKey, syncOffsetMs = syncOffsetMs)
+  }
+
+  suspend fun updateVerseFontScaleLevel(track: AudioTrack?, fontScaleLevel: Int) {
+    val trackKey = VerseTrackPreferences.resolveTrackKey(track) ?: return
+    saveVerseTrackPreferences(trackKey = trackKey, fontScaleLevel = fontScaleLevel)
+  }
+
+  suspend fun saveVerseTrackPreferences(
+    trackKey: String,
+    syncOffsetMs: Long? = null,
+    fontScaleLevel: Int? = null,
+  ) {
+    val cleanKey = trackKey.trim()
+    if (cleanKey.isEmpty()) return
+    if (syncOffsetMs == null && fontScaleLevel == null) return
+
+    dataStore.edit { prefs ->
+      val current = decodeVerseTrackPreferences(prefs[UserPrefKeys.VERSE_TRACK_PREFERENCES_JSON])
+        .toMutableMap()
+      val existing = current[cleanKey]
+      val base = existing ?: VerseTrackPreferences()
+      val merged = VerseTrackPreferences(
+        syncOffsetMs = syncOffsetMs ?: base.syncOffsetMs,
+        fontScaleLevel = fontScaleLevel ?: base.fontScaleLevel,
+        updatedAtMs = base.updatedAtMs,
+      ).normalized()
+
+      if (existing != null &&
+        existing.syncOffsetMs == merged.syncOffsetMs &&
+        existing.fontScaleLevel == merged.fontScaleLevel
+      ) {
+        return@edit
+      }
+      if (existing == null && merged.isDefault) {
+        return@edit
+      }
+
+      if (merged.isDefault) {
+        current.remove(cleanKey)
+      } else {
+        current[cleanKey] = merged.copy(updatedAtMs = System.currentTimeMillis())
+      }
+
+      val pruned = pruneVerseTrackPreferences(current)
+      if (pruned.isEmpty()) {
+        prefs.remove(UserPrefKeys.VERSE_TRACK_PREFERENCES_JSON)
+      } else {
+        prefs[UserPrefKeys.VERSE_TRACK_PREFERENCES_JSON] = jsonCodec.encodeToString(pruned)
+      }
+    }
+  }
+
   suspend fun saveEqualizerState(state: EqualizerState) {
     dataStore.edit { prefs ->
       prefs[UserPrefKeys.EQ_ENABLED] = state.enabled
@@ -1205,6 +1278,39 @@ class UserPreferencesRepository private constructor(
     }
   }
 
+  private fun decodeVerseTrackPreferences(raw: String?): Map<String, VerseTrackPreferences> {
+    if (raw.isNullOrBlank()) return emptyMap()
+    return runCatching {
+      jsonCodec.decodeFromString<Map<String, VerseTrackPreferences>>(raw)
+        .asSequence()
+        .mapNotNull { (key, value) ->
+          val cleanKey = key.trim()
+          val normalized = value.normalized()
+          if (cleanKey.isEmpty() || normalized.isDefault) null else cleanKey to normalized
+        }
+        .toMap(linkedMapOf())
+    }.getOrDefault(emptyMap())
+  }
+
+  private fun pruneVerseTrackPreferences(
+    entries: Map<String, VerseTrackPreferences>,
+  ): Map<String, VerseTrackPreferences> {
+    val valid = entries.entries
+      .asSequence()
+      .mapNotNull { (key, value) ->
+        val cleanKey = key.trim()
+        val normalized = value.normalized()
+        if (cleanKey.isEmpty() || normalized.isDefault) null else cleanKey to normalized
+      }
+      .sortedByDescending { it.second.updatedAtMs }
+      .take(MAX_VERSE_TRACK_PREFERENCES)
+      .toList()
+    if (valid.isEmpty()) return emptyMap()
+    return linkedMapOf<String, VerseTrackPreferences>().apply {
+      valid.forEach { (key, value) -> put(key, value) }
+    }
+  }
+
   private val jsonCodec = Json {
     ignoreUnknownKeys = true
     encodeDefaults = true
@@ -1212,6 +1318,7 @@ class UserPreferencesRepository private constructor(
 
   companion object {
     const val MAX_VIDEO_PLAYBACK_POSITIONS = 250
+    const val MAX_VERSE_TRACK_PREFERENCES = 500
 
     @Volatile
     private var INSTANCE: UserPreferencesRepository? = null

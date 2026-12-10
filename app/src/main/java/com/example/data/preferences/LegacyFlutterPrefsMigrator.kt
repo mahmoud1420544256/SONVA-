@@ -277,6 +277,7 @@ object UserPrefKeys {
   val PLAY_COUNTS_LIST_JSON = stringPreferencesKey("play_counts_json")
   val LAST_PLAYED_AT_LIST_JSON = stringPreferencesKey("last_played_at_json")
   val LYRICS_AVAILABLE_TRACKS = stringSetPreferencesKey("lyrics_available_tracks_v1")
+  val VERSE_TRACK_PREFERENCES_JSON = stringPreferencesKey("verse_track_preferences_v1")
   val CUSTOM_PLAYLIST_NAMES = stringPreferencesKey("custom_playlist_names_v1")
 
   val EQ_ENABLED = booleanPreferencesKey("eq_enabled")

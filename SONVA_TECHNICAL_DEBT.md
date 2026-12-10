@@ -1,7 +1,7 @@
 # SONVA — سجل الديون التقنية والمشكلات المفتوحة (Technical Debt & Issues)
 
 **المرجع:** القسم 12 من `SONVA_DEVELOPMENT_MASTER_PLAN.md`  
-**آخر تحديث:** 2026-12-09  
+**آخر تحديث:** 2026-12-10  
 **ملاحظة:** مستند بالكامل على فحص الشيفرة الفعلية قبل أي تعديلات برمجية.
 
 ---
@@ -86,7 +86,10 @@
 - **الوصف:** `applicationId` لا يزال `"com.example.native_media_app"`، وإضافة `com.google.gms.google-services` مفعّلة مع تحذير، و`metadata.json` يذكر `MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API` دون أي ميزة سحابية أو AI في التطبيق.
 - **المرحلة المرتبطة:** M01 / M13
 
-### `TD-012` [`P3` — Open] وضوح تسمية رابط الترجمة الخارجي في الكلمات
-- **الموقع:** `ui/screens/LyricsScreens.kt` (`lyrics_translate_btn`)
-- **الوصف:** يفتح رابط `translate.google.com` خارجياً؛ يلزم التحقق من وضوح التسمية للمستخدم كرابط خارجي وليس ترجمة مدمجة.
+### `TD-012` [`P3` — Resolved / Closed (`RM-07`)] وضوح تسمية رابط الترجمة الخارجي وحفظ تفضيلات `Verse` الدائم
+- **الموقع:** `MediaModels.kt`, `LegacyFlutterPrefsMigrator.kt`, `UserPreferencesRepository.kt`, `SonvaPlayerViewModel.kt`, `SonvaApp.kt`, `MusicPlayerScreen.kt`, `SonvaStrings.kt`, `LyricsScreens.kt`, `VersePreferencesPersistenceTest.kt`
+- **الوصف والحل المطبّق:**
+  1. حفظ `syncOffsetMs` و`fontScaleLevel` لكل مقطع عبر مفتاح `VERSE_TRACK_PREFERENCES_JSON` في DataStore باستخدام معرّف مستقر (`AudioTrack.id` ثم احتياطات آمنة، سقف 500 مقطع، وإزالة الافتراضيات وتفادي الكتابات الزائدة) مع تزامن متفائل في `SonvaPlayerViewModel` وتطبيق الإزاحة في معاينة كلمات `MusicPlayerScreen`.
+  2. توضيح تسميات البحث في Google وGenius والترجمة عبر Google كروابط خارجية صريحة في العربية والإنجليزية والفرنسية (`SonvaStrings.kt` و`LyricsScreens.kt` مع أيقونة `OpenInNew` وخيار في قائمة الثلاث نقاط) مع الحفاظ على الوجهات الخارجية وتصميم الشاشة نفسه.
+- **التحقق:** نجح `compile_applet`، ونجحت الحزم الخمس المركّزة (`33/33` اختباراً — منها `VersePreferencesPersistenceTest` `5/5`)؛ وتبقى اختبارات الجهاز الفعلي `UNVERIFIED`.
 - **المرحلة المرتبطة:** M07 (Lyrics / Verse)

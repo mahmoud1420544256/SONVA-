@@ -656,3 +656,43 @@ data class CacheStorageStats(
   val waveformEntryCount: Int = 0,
 )
 
+@Immutable
+@Serializable
+data class VerseTrackPreferences(
+  val syncOffsetMs: Long = DEFAULT_SYNC_OFFSET_MS,
+  val fontScaleLevel: Int = DEFAULT_FONT_SCALE_LEVEL,
+  val updatedAtMs: Long = 0L,
+) {
+  fun normalized(): VerseTrackPreferences = copy(
+    syncOffsetMs = syncOffsetMs.coerceIn(MIN_SYNC_OFFSET_MS, MAX_SYNC_OFFSET_MS),
+    fontScaleLevel = fontScaleLevel.coerceIn(MIN_FONT_SCALE_LEVEL, MAX_FONT_SCALE_LEVEL),
+  )
+
+  val isDefault: Boolean
+    get() = syncOffsetMs == DEFAULT_SYNC_OFFSET_MS && fontScaleLevel == DEFAULT_FONT_SCALE_LEVEL
+
+  companion object {
+    const val DEFAULT_SYNC_OFFSET_MS = 0L
+    const val MIN_SYNC_OFFSET_MS = -15_000L
+    const val MAX_SYNC_OFFSET_MS = 15_000L
+    const val DEFAULT_FONT_SCALE_LEVEL = 1
+    const val MIN_FONT_SCALE_LEVEL = 0
+    const val MAX_FONT_SCALE_LEVEL = 2
+
+    fun resolveTrackKey(track: AudioTrack?): String? {
+      if (track == null) return null
+      val id = track.id.trim()
+      if (id.isNotEmpty()) return id
+      val uri = track.uri.trim()
+      if (uri.isNotEmpty()) return "__uri__:$uri"
+      val path = track.path?.trim().orEmpty()
+      if (path.isNotEmpty()) return "__path__:$path"
+      val hasTitle = track.title.isNotBlank() || track.displayName.isNotBlank()
+      val hasArtist = track.artist.trim().let { it.isNotEmpty() && it != "<unknown>" }
+      if (!hasTitle && !hasArtist && track.durationMs <= 0L) return null
+      return "__meta__:${track.displayTitle.lowercase()}|${track.displayArtist.lowercase()}|${track.durationMs}"
+    }
+  }
+}
+
+

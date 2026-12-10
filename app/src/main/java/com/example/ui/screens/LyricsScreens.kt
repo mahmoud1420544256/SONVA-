@@ -41,6 +41,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.CloudDownload
@@ -130,6 +131,7 @@ import com.example.data.lyrics.LyricsParser
 import com.example.data.model.AudioTrack
 import com.example.data.model.PlaybackSnapshot
 import com.example.data.model.SonvaThemeMode
+import com.example.data.model.VerseTrackPreferences
 import com.example.ui.components.AlbumArtImage
 import com.example.ui.components.GlassAppBar
 import com.example.ui.components.GlassCard
@@ -256,6 +258,9 @@ fun LyricsScreen(
   onPlayPause: () -> Unit = {},
   onNext: () -> Unit = {},
   onPrevious: () -> Unit = {},
+  persistedPrefs: VerseTrackPreferences? = null,
+  onSyncOffsetChange: ((AudioTrack, Long) -> Unit)? = null,
+  onFontScaleChange: ((AudioTrack, Int) -> Unit)? = null,
 ) {
   val strings = LocalSonvaStrings.current
   val glass = LocalSonvaGlass.current
@@ -276,13 +281,58 @@ fun LyricsScreen(
     }
   }
 
+  val trackKey = remember(
+    track?.id,
+    track?.uri,
+    track?.path,
+    track?.title,
+    track?.displayName,
+    track?.artist,
+    track?.durationMs,
+  ) {
+    VerseTrackPreferences.resolveTrackKey(track)
+  }
+  val hasExternalPersistence = persistedPrefs != null || onSyncOffsetChange != null || onFontScaleChange != null
+  val resolvedPersisted = persistedPrefs ?: remember(
+    track?.id,
+    lyricsState.trackId,
+    lyricsState.syncOffsetMs,
+    lyricsState.fontScaleLevel,
+  ) {
+    if (track != null && lyricsState.trackId == track.id) {
+      VerseTrackPreferences(
+        syncOffsetMs = lyricsState.syncOffsetMs,
+        fontScaleLevel = lyricsState.fontScaleLevel,
+      ).normalized()
+    } else {
+      VerseTrackPreferences()
+    }
+  }
+
   var activeTab by remember { mutableIntStateOf(0) } // 0 = Lyrics, 1 = Details
   var showMoreMenu by remember { mutableStateOf(false) }
-  var syncOffsetMs by remember(track?.id) { mutableLongStateOf(0L) }
-  var fontScaleLevel by remember { mutableIntStateOf(1) } // 0 = Compact, 1 = Normal, 2 = Large
-  var manualScrollPaused by remember(track?.id) { mutableStateOf(false) }
+  var syncOffsetMs by remember(trackKey) { mutableLongStateOf(resolvedPersisted.syncOffsetMs) }
+  var fontScaleLevel by remember(trackKey) { mutableIntStateOf(resolvedPersisted.fontScaleLevel) } // 0 = Compact, 1 = Normal, 2 = Large
+  var manualScrollPaused by remember(trackKey) { mutableStateOf(false) }
   var copiedToastVisible by remember { mutableStateOf(false) }
-  var onlineAttempted by remember(track?.id) { mutableStateOf(false) }
+  var onlineAttempted by remember(trackKey) { mutableStateOf(false) }
+
+  LaunchedEffect(trackKey, resolvedPersisted.syncOffsetMs, resolvedPersisted.fontScaleLevel, hasExternalPersistence) {
+    if (hasExternalPersistence) {
+      syncOffsetMs = resolvedPersisted.syncOffsetMs
+      fontScaleLevel = resolvedPersisted.fontScaleLevel
+    }
+  }
+
+  fun openExternalTranslation(targetTrack: AudioTrack) {
+    val allText = lyricsState.lines.joinToString("\n") { it.text }.take(1800)
+      .ifBlank { "${targetTrack.displayTitle} ${targetTrack.displayArtist}" }
+    val targetLang = if (strings.isArabic) "ar" else "en"
+    val url = "https://translate.google.com/?sl=auto&tl=$targetLang&text=${Uri.encode(allText)}"
+    launchExternalIntent(
+      Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    )
+  }
 
   val listState = rememberLazyListState()
   val hasSyncedLines = remember(lyricsState.lines) { lyricsState.lines.any { it.isSynced } }
@@ -439,6 +489,7 @@ fun LyricsScreen(
               )
               DropdownMenuItem(
                 text = { Text(strings.searchGoogle, color = palette.primaryText) },
+                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, tint = palette.mutedText) },
                 onClick = {
                   showMoreMenu = false
                   val q = Uri.encode("${track.displayTitle} ${track.displayArtist} lyrics")
@@ -450,6 +501,7 @@ fun LyricsScreen(
               )
               DropdownMenuItem(
                 text = { Text(strings.searchGenius, color = palette.primaryText) },
+                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, tint = palette.mutedText) },
                 onClick = {
                   showMoreMenu = false
                   val q = Uri.encode("${track.displayTitle} ${track.displayArtist}")
@@ -458,6 +510,15 @@ fun LyricsScreen(
                       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                   )
                 },
+              )
+              DropdownMenuItem(
+                text = { Text(strings.translateLyrics, color = palette.primaryText) },
+                leadingIcon = { Icon(Icons.Rounded.Translate, contentDescription = null, tint = palette.mutedText) },
+                onClick = {
+                  showMoreMenu = false
+                  openExternalTranslation(track)
+                },
+                modifier = Modifier.testTag("lyrics_menu_translate_btn"),
               )
             }
           }
@@ -669,6 +730,13 @@ fun LyricsScreen(
                           border = BorderStroke(1.dp, palette.pillBorder),
                           modifier = Modifier.height(44.dp).testTag("lyrics_google_btn"),
                         ) {
+                          Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = null,
+                            tint = palette.primaryText,
+                            modifier = Modifier.size(16.dp),
+                          )
+                          Spacer(Modifier.width(6.dp))
                           Text(strings.searchGoogle, color = palette.primaryText)
                         }
                         OutlinedButton(
@@ -722,7 +790,11 @@ fun LyricsScreen(
                                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                               ) {
                                 IconButton(
-                                  onClick = { syncOffsetMs = (syncOffsetMs - 500L).coerceAtLeast(-15_000L) },
+                                  onClick = {
+                                    val next = (syncOffsetMs - 500L).coerceAtLeast(VerseTrackPreferences.MIN_SYNC_OFFSET_MS)
+                                    syncOffsetMs = next
+                                    onSyncOffsetChange?.invoke(track, next)
+                                  },
                                   modifier = Modifier.size(30.dp).testTag("lyrics_offset_minus_btn"),
                                 ) {
                                   Icon(
@@ -739,12 +811,19 @@ fun LyricsScreen(
                                   color = if (syncOffsetMs == 0L) palette.secondaryText else accent,
                                   modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
-                                    .clickable { syncOffsetMs = 0L }
+                                    .clickable {
+                                      syncOffsetMs = VerseTrackPreferences.DEFAULT_SYNC_OFFSET_MS
+                                      onSyncOffsetChange?.invoke(track, VerseTrackPreferences.DEFAULT_SYNC_OFFSET_MS)
+                                    }
                                     .padding(horizontal = 4.dp, vertical = 2.dp)
                                     .testTag("lyrics_offset_reset_btn"),
                                 )
                                 IconButton(
-                                  onClick = { syncOffsetMs = (syncOffsetMs + 500L).coerceAtMost(15_000L) },
+                                  onClick = {
+                                    val next = (syncOffsetMs + 500L).coerceAtMost(VerseTrackPreferences.MAX_SYNC_OFFSET_MS)
+                                    syncOffsetMs = next
+                                    onSyncOffsetChange?.invoke(track, next)
+                                  },
                                   modifier = Modifier.size(30.dp).testTag("lyrics_offset_plus_btn"),
                                 ) {
                                   Icon(
@@ -762,7 +841,11 @@ fun LyricsScreen(
                             shape = RoundedCornerShape(50),
                             color = palette.pillFill,
                             border = BorderStroke(1.dp, palette.pillBorder),
-                            onClick = { fontScaleLevel = (fontScaleLevel + 1) % 3 },
+                            onClick = {
+                              val next = (fontScaleLevel + 1) % 3
+                              fontScaleLevel = next
+                              onFontScaleChange?.invoke(track, next)
+                            },
                             modifier = Modifier.testTag("lyrics_font_size_btn"),
                           ) {
                             Row(
@@ -1092,15 +1175,7 @@ fun LyricsScreen(
                   shape = CircleShape,
                   color = palette.pillFill,
                   border = BorderStroke(1.dp, palette.pillBorder),
-                  onClick = {
-                    val allText = lyricsState.lines.joinToString("\n") { it.text }.take(1800)
-                      .ifBlank { "${track.displayTitle} ${track.displayArtist}" }
-                    val targetLang = if (strings.isArabic) "ar" else "en"
-                    val url = "https://translate.google.com/?sl=auto&tl=$targetLang&text=${Uri.encode(allText)}"
-                    launchExternalIntent(
-                      Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                  },
+                  onClick = { openExternalTranslation(track) },
                   modifier = Modifier.size(48.dp).testTag("lyrics_translate_btn"),
                 ) {
                   Box(contentAlignment = Alignment.Center) {
